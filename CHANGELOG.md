@@ -2,6 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.7.2] - 2026-10-13
+- Improvements and Fixes
+
 ## [1.7.1] - 2026-09-06
 - Report only LoRAs corroborated as active by execution graphs, LoRA Manager/Stacker data, or applied LoRA hashes, excluding disabled, bypassed, disconnected, and unselected branches.
 - Preserve distinct folder-qualified LoRAs that share a filename while deduplicating equivalent path/extension spellings.

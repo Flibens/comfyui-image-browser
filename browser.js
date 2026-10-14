@@ -32,14 +32,15 @@ document.addEventListener('DOMContentLoaded', () => {
     let comparePanX = 0;
     let comparePanY = 0;
     let isComparePanning = false;
-    let comparePanStartX = 0;
-    let comparePanStartY = 0;
-    let comparePanOriginX = 0;
-    let comparePanOriginY = 0;
-    let comparePanListenersBound = false;
-    let suppressNextCompareClick = false;
-    const COMPARE_MIN_ZOOM = 0.5;
-    const COMPARE_MAX_ZOOM = 4;
+    let compareViewMode = 'wipe';
+    let comparePosition = 50;
+    let compareAmount = 50;
+    let compareViewportWidth = 0;
+    let compareViewportHeight = 0;
+    let compareEvents = null;
+    let compareResizeObserver = null;
+    const COMPARE_MIN_ZOOM = 1;
+    const COMPARE_MAX_ZOOM = 8;
     const COMPARE_ZOOM_STEP = 0.1;
     const MODAL_MIN_ZOOM = 0.25;
     const MODAL_MAX_ZOOM = 6;
@@ -265,43 +266,98 @@ document.addEventListener('DOMContentLoaded', () => {
         return Math.min(COMPARE_MAX_ZOOM, Math.max(COMPARE_MIN_ZOOM, value));
     }
 
+    function compareViewportSize() {
+        const stage = document.getElementById('compareImageContainer');
+        return { width: stage ? stage.clientWidth / (compareViewMode === 'side-by-side' ? 2 : 1) : 0,
+            height: stage ? stage.clientHeight : 0 };
+    }
+
     function clampComparePan() {
-        const container = document.getElementById('compareImageContainer');
-        if (!container) return;
-
-        if (compareZoom <= 1) {
-            comparePanX = 0;
-            comparePanY = 0;
-            return;
-        }
-
-        const maxPanX = Math.max(0, (container.offsetWidth * (compareZoom - 1)) / 2);
-        const maxPanY = Math.max(0, (container.offsetHeight * (compareZoom - 1)) / 2);
-
-        comparePanX = Math.min(maxPanX, Math.max(-maxPanX, comparePanX));
-        comparePanY = Math.min(maxPanY, Math.max(-maxPanY, comparePanY));
+        const { width, height } = compareViewportSize();
+        const maxX = width * Math.max(0, compareZoom - 1) / 2;
+        const maxY = height * Math.max(0, compareZoom - 1) / 2;
+        comparePanX = Math.min(maxX, Math.max(-maxX, comparePanX));
+        comparePanY = Math.min(maxY, Math.max(-maxY, comparePanY));
     }
 
     function applyCompareZoom() {
-        const container = document.getElementById('compareImageContainer');
-        if (!container) return;
-
+        const stage = document.getElementById('compareImageContainer');
+        if (!stage) return;
         clampComparePan();
-        container.style.transform = `translate(${comparePanX}px, ${comparePanY}px) scale(${compareZoom})`;
-        container.style.cursor = isComparePanning ? 'grabbing' : (compareZoom > 1 ? 'grab' : 'default');
-
-        const zoomLabel = document.getElementById('compareZoomLevel');
-        if (zoomLabel) {
-            zoomLabel.textContent = `${Math.round(compareZoom * 100)}%`;
-        }
+        stage.querySelectorAll('.compare-img').forEach(image => {
+            image.style.transform = `translate(${comparePanX}px, ${comparePanY}px) scale(${compareZoom})`;
+        });
+        stage.style.cursor = isComparePanning ? 'grabbing' : (compareZoom > 1 ? 'grab' : (compareViewMode === 'wipe' ? 'ew-resize' : 'default'));
+        document.getElementById('compareZoomLevel').textContent = `${Math.round(compareZoom * 100)}%`;
     }
 
-    function setCompareZoom(nextZoom) {
-        compareZoom = clampCompareZoom(nextZoom);
-        if (compareZoom <= 1) {
-            comparePanX = 0;
-            comparePanY = 0;
+    function syncCompareGeometry() {
+        const stage = document.getElementById('compareImageContainer');
+        if (!stage) return;
+        const { width, height } = compareViewportSize();
+        if (compareViewportWidth > 0) comparePanX *= width / compareViewportWidth;
+        if (compareViewportHeight > 0) comparePanY *= height / compareViewportHeight;
+        compareViewportWidth = width;
+        compareViewportHeight = height;
+        stage.querySelectorAll('.compare-img').forEach(image => {
+            image.style.width = `${width}px`;
+            image.style.height = `${height}px`;
+        });
+        applyCompareZoom();
+    }
+
+    function updateCompareMode() {
+        const stage = document.getElementById('compareImageContainer');
+        if (!stage) return;
+        stage.dataset.compareMode = compareViewMode;
+        stage.querySelector('.compare-img-front-wrapper').style.width = compareViewMode === 'wipe' ? `${comparePosition}%` : compareViewMode === 'side-by-side' ? '50%' : '100%';
+        stage.querySelector('.compare-img-front').style.opacity = compareViewMode === 'overlay' ? String(compareAmount / 100) : '1';
+        const slider = document.getElementById('compareSlider');
+        slider.hidden = compareViewMode !== 'wipe';
+        slider.style.left = `${comparePosition}%`;
+        slider.setAttribute('aria-valuenow', String(Math.round(comparePosition)));
+        document.getElementById('compareOverlayControl').hidden = compareViewMode !== 'overlay';
+        document.querySelectorAll('[data-compare-view]').forEach(button => {
+            const active = button.dataset.compareView === compareViewMode;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', String(active));
+        });
+        const hints = {
+            wipe: 'Scroll to zoom · drag image to pan · drag divider to compare',
+            'side-by-side': 'A left · B right · scroll either pane to zoom both · drag to pan both',
+            difference: 'Raw difference · black pixels match · color marks change',
+            overlay: 'Overlay A over B · adjust A opacity above · scroll to zoom · drag to pan'
+        };
+        document.getElementById('compareHint').textContent = hints[compareViewMode];
+        syncCompareGeometry();
+    }
+
+    function comparePointerPosition(clientX, clientY) {
+        const stage = document.getElementById('compareImageContainer');
+        const rect = stage.getBoundingClientRect();
+        const scaleX = rect.width ? stage.offsetWidth / rect.width : 1;
+        const scaleY = rect.height ? stage.offsetHeight / rect.height : 1;
+        const { width, height } = compareViewportSize();
+        let x = (clientX - rect.left) * scaleX - stage.clientLeft;
+        if (compareViewMode === 'side-by-side' && x >= width) x -= width;
+        return { x, y: (clientY - rect.top) * scaleY - stage.clientTop, width, height };
+    }
+
+    function setCompareZoom(nextZoom, clientX = null, clientY = null) {
+        const previous = compareZoom;
+        const next = clampCompareZoom(nextZoom);
+        if (clientX !== null && clientY !== null && next > 1) {
+            const point = comparePointerPosition(clientX, clientY);
+            const x = point.x - point.width / 2;
+            const y = point.y - point.height / 2;
+            comparePanX = x - (x - comparePanX) / previous * next;
+            comparePanY = y - (y - comparePanY) / previous * next;
+        } else if (next > 1) {
+            // Toolbar and keyboard zoom anchor at the pane center.
+            comparePanX *= next / previous;
+            comparePanY *= next / previous;
         }
+        compareZoom = next;
         applyCompareZoom();
     }
 
@@ -309,6 +365,7 @@ document.addEventListener('DOMContentLoaded', () => {
         compareZoom = 1;
         comparePanX = 0;
         comparePanY = 0;
+        isComparePanning = false;
         applyCompareZoom();
     }
 
@@ -839,182 +896,128 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function openCompareModal() {
         if (selectedForCompare.length !== 2) return;
-
+        compareEvents?.abort();
+        compareResizeObserver?.disconnect();
+        compareEvents = new AbortController();
         const modal = document.getElementById('compareModal');
         const container = document.getElementById('compareContainer');
-        const img1 = selectedForCompare[0];
-        const img2 = selectedForCompare[1];
-
-        const url1 = `/gemini-image-browser/thumbnail?filename=${encodeURIComponent(img1.path)}&folder=${img1.folder_id}`;
-        const url2 = `/gemini-image-browser/thumbnail?filename=${encodeURIComponent(img2.path)}&folder=${img2.folder_id}`;
-
+        const [img1, img2] = selectedForCompare;
+        const url = image => `/gemini-image-browser/thumbnail?filename=${encodeURIComponent(image.path)}&folder=${encodeURIComponent(image.folder_id)}`;
         container.innerHTML = `
             <div class="compare-wrapper">
                 <div class="compare-labels">
-                    <div class="compare-label compare-label-left">${escapeHtml(img1.name)}</div>
-                    <div class="compare-label compare-label-right">${escapeHtml(img2.name)}</div>
+                    <div class="compare-label compare-label-left">A · ${escapeHtml(img1.name)}</div>
+                    <div class="compare-label compare-label-right">B · ${escapeHtml(img2.name)}</div>
                 </div>
-                <div class="compare-zoom-controls">
-                    <button type="button" class="compare-zoom-btn" id="compareZoomOut" title="Zoom Out">-</button>
-                    <button type="button" class="compare-zoom-btn compare-zoom-reset" id="compareZoomReset" title="Reset Zoom"><span id="compareZoomLevel">100%</span></button>
-                    <button type="button" class="compare-zoom-btn" id="compareZoomIn" title="Zoom In">+</button>
+                <div class="compare-controls">
+                    <div class="compare-mode-controls" role="group" aria-label="Comparison mode">
+                        <button type="button" data-compare-view="wipe">Wipe</button>
+                        <button type="button" data-compare-view="side-by-side">Side by side</button>
+                        <button type="button" data-compare-view="difference">Difference</button>
+                        <button type="button" data-compare-view="overlay">Overlay</button>
+                    </div>
+                    <div class="compare-zoom-controls">
+                        <button type="button" class="compare-zoom-btn" id="compareZoomOut" title="Zoom Out" aria-label="Zoom out">−</button>
+                        <button type="button" class="compare-zoom-btn compare-zoom-reset" id="compareZoomReset" title="Reset Zoom" aria-label="Reset zoom and pan"><span id="compareZoomLevel">100%</span></button>
+                        <button type="button" class="compare-zoom-btn" id="compareZoomIn" title="Zoom In" aria-label="Zoom in">+</button>
+                    </div>
+                    <label class="compare-overlay-control" id="compareOverlayControl" hidden>A opacity
+                        <input type="range" id="compareOverlayAmount" min="0" max="100" value="${compareAmount}" aria-label="A overlay opacity">
+                        <output id="compareOverlayValue">${compareAmount}%</output>
+                    </label>
                 </div>
                 <div class="compare-image-container" id="compareImageContainer">
-                    <img src="${url2}" alt="Image 2" class="compare-img compare-img-back">
-                    <div class="compare-img-front-wrapper">
-                        <img src="${url1}" alt="Image 1" class="compare-img compare-img-front">
-                    </div>
-                    <div class="compare-slider" id="compareSlider">
-                        <div class="compare-slider-handle"></div>
-                    </div>
+                    <div class="compare-img-back-wrapper"><img src="${url(img2)}" alt="B" class="compare-img compare-img-back"></div>
+                    <div class="compare-img-front-wrapper"><img src="${url(img1)}" alt="A" class="compare-img compare-img-front"></div>
+                    <div class="compare-slider" id="compareSlider" role="slider" tabindex="0" aria-label="Wipe divider" aria-valuemin="0" aria-valuemax="100"><div class="compare-slider-handle"></div></div>
                 </div>
-            </div>
-        `;
-
+                <div class="compare-hint" id="compareHint"></div>
+            </div>`;
         modal.classList.add('active');
         document.body.style.overflow = 'hidden';
-
+        compareViewportWidth = 0;
+        compareViewportHeight = 0;
+        comparePosition = 50;
         resetCompareZoom();
-        initCompareSlider();
+        updateCompareMode();
         initCompareZoomControls();
+        compareResizeObserver = new ResizeObserver(syncCompareGeometry);
+        compareResizeObserver.observe(document.getElementById('compareImageContainer'));
     }
 
     function initCompareZoomControls() {
-        const zoomInBtn = document.getElementById('compareZoomIn');
-        const zoomOutBtn = document.getElementById('compareZoomOut');
-        const zoomResetBtn = document.getElementById('compareZoomReset');
-        const imageContainer = document.getElementById('compareImageContainer');
+        const stage = document.getElementById('compareImageContainer');
         const slider = document.getElementById('compareSlider');
-
-        if (!zoomInBtn || !zoomOutBtn || !zoomResetBtn || !imageContainer || !slider) {
-            return;
-        }
-
-        zoomInBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            setCompareZoom(compareZoom + COMPARE_ZOOM_STEP);
-        });
-
-        zoomOutBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            setCompareZoom(compareZoom - COMPARE_ZOOM_STEP);
-        });
-
-        zoomResetBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            resetCompareZoom();
-        });
-
-        imageContainer.addEventListener('wheel', (e) => {
-            e.preventDefault();
-            const delta = e.deltaY < 0 ? COMPARE_ZOOM_STEP : -COMPARE_ZOOM_STEP;
-            setCompareZoom(compareZoom + delta);
-        }, { passive: false });
-
-        imageContainer.addEventListener('mousedown', (e) => {
-            if (e.button !== 0 || compareZoom <= 1) return;
-            if (e.target === slider || slider.contains(e.target)) return;
-
-            isComparePanning = true;
-            comparePanStartX = e.clientX;
-            comparePanStartY = e.clientY;
-            comparePanOriginX = comparePanX;
-            comparePanOriginY = comparePanY;
-            suppressNextCompareClick = false;
-            applyCompareZoom();
-            e.preventDefault();
-        });
-
-        if (!comparePanListenersBound) {
-            document.addEventListener('mousemove', (e) => {
-                if (!isComparePanning) return;
-
-                const dx = e.clientX - comparePanStartX;
-                const dy = e.clientY - comparePanStartY;
-                if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
-                    suppressNextCompareClick = true;
-                }
-
-                comparePanX = comparePanOriginX + dx;
-                comparePanY = comparePanOriginY + dy;
-                applyCompareZoom();
-            });
-
-            document.addEventListener('mouseup', () => {
-                if (!isComparePanning) return;
+        const signal = compareEvents.signal;
+        let drag = null;
+        document.querySelectorAll('[data-compare-view]').forEach(button => {
+            button.addEventListener('click', () => {
+                drag = null;
                 isComparePanning = false;
+                compareViewMode = button.dataset.compareView;
+                updateCompareMode();
+            }, { signal });
+        });
+        document.getElementById('compareOverlayAmount').addEventListener('input', event => {
+            compareAmount = Math.max(0, Math.min(100, Number(event.target.value)));
+            document.getElementById('compareOverlayValue').textContent = `${compareAmount}%`;
+            updateCompareMode();
+        }, { signal });
+        document.getElementById('compareZoomIn').addEventListener('click', () => setCompareZoom(compareZoom + COMPARE_ZOOM_STEP), { signal });
+        document.getElementById('compareZoomOut').addEventListener('click', () => setCompareZoom(compareZoom - COMPARE_ZOOM_STEP), { signal });
+        document.getElementById('compareZoomReset').addEventListener('click', resetCompareZoom, { signal });
+        stage.addEventListener('wheel', event => {
+            event.preventDefault();
+            setCompareZoom(compareZoom + (event.deltaY < 0 ? COMPARE_ZOOM_STEP : -COMPARE_ZOOM_STEP), event.clientX, event.clientY);
+        }, { passive: false, signal });
+        function moveDivider(clientX) {
+            const rect = stage.getBoundingClientRect();
+            comparePosition = Math.max(0, Math.min(100, (clientX - rect.left) / rect.width * 100));
+            updateCompareMode();
+        }
+        stage.addEventListener('pointerdown', event => {
+            if (event.button !== 0) return;
+            const divider = compareViewMode === 'wipe' && (slider.contains(event.target) || compareZoom <= 1);
+            if (!divider && compareZoom <= 1) return;
+            drag = { id: event.pointerId, divider, x: event.clientX, y: event.clientY, panX: comparePanX, panY: comparePanY };
+            isComparePanning = !divider;
+            stage.setPointerCapture(event.pointerId);
+            if (divider) moveDivider(event.clientX);
+            applyCompareZoom();
+            event.preventDefault();
+        }, { signal });
+        stage.addEventListener('pointermove', event => {
+            if (!drag || drag.id !== event.pointerId) return;
+            if (drag.divider) moveDivider(event.clientX);
+            else {
+                const rect = stage.getBoundingClientRect();
+                comparePanX = drag.panX + (event.clientX - drag.x) * stage.offsetWidth / rect.width;
+                comparePanY = drag.panY + (event.clientY - drag.y) * stage.offsetHeight / rect.height;
                 applyCompareZoom();
-            });
-
-            comparePanListenersBound = true;
-        }
-    }
-
-    function initCompareSlider() {
-        const slider = document.getElementById('compareSlider');
-        const frontWrapper = document.querySelector('.compare-img-front-wrapper');
-        const container = document.querySelector('.compare-image-container');
-        let isDragging = false;
-
-        function updateSlider(clientX) {
-            const rect = container.getBoundingClientRect();
-            let x = clientX - rect.left;
-            x = Math.max(0, Math.min(x, rect.width));
-            const percentage = (x / rect.width) * 100;
-
-            slider.style.left = percentage + '%';
-            frontWrapper.style.width = percentage + '%';
-        }
-
-        slider.addEventListener('mousedown', (e) => {
-            isDragging = true;
-            e.preventDefault();
-        });
-
-        document.addEventListener('mousemove', (e) => {
-            if (!isDragging) return;
-            updateSlider(e.clientX);
-        });
-
-        document.addEventListener('mouseup', () => {
-            isDragging = false;
-        });
-
-        container.addEventListener('click', (e) => {
-            if (suppressNextCompareClick) {
-                suppressNextCompareClick = false;
-                return;
             }
-            if (!isDragging) {
-                updateSlider(e.clientX);
-            }
-        });
-
-        slider.addEventListener('touchstart', (e) => {
-            isDragging = true;
-            e.preventDefault();
-        });
-
-        document.addEventListener('touchmove', (e) => {
-            if (!isDragging) return;
-            updateSlider(e.touches[0].clientX);
-        });
-
-        document.addEventListener('touchend', () => {
-            isDragging = false;
-        });
+        }, { signal });
+        const finish = () => { drag = null; isComparePanning = false; applyCompareZoom(); };
+        ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(type => stage.addEventListener(type, finish, { signal }));
+        slider.addEventListener('keydown', event => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+            event.preventDefault();
+            comparePosition = event.key === 'Home' ? 0 : event.key === 'End' ? 100 : Math.max(0, Math.min(100, comparePosition + (event.key === 'ArrowLeft' ? -1 : 1)));
+            updateCompareMode();
+        }, { signal });
     }
 
     window.closeCompareModal = () => {
-        const modal = document.getElementById('compareModal');
-        modal.classList.remove('active');
+        compareEvents?.abort();
+        compareEvents = null;
+        compareResizeObserver?.disconnect();
+        compareResizeObserver = null;
+        document.getElementById('compareModal').classList.remove('active');
         document.body.style.overflow = '';
         document.getElementById('compareContainer').innerHTML = '';
         compareZoom = 1;
         comparePanX = 0;
         comparePanY = 0;
         isComparePanning = false;
-        suppressNextCompareClick = false;
     };
 
     function setMultiSelectMode(enabled, options = {}) {

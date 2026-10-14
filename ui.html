@@ -455,12 +455,21 @@
         .compare-label { max-width: 48%; overflow: hidden; padding: 5px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--text-2); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
         .compare-label-left { border-color: rgba(99,198,157,.45); }
         .compare-label-right { border-color: rgba(235,112,121,.45); }
-        .compare-zoom-controls { position: fixed; top: 7px; left: 50%; z-index: 1100; transform: translateX(-50%); display: flex; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 7px; background: var(--toolbar); }
-        .compare-image-container { position: relative; max-width: 92vw; max-height: calc(100vh - 105px); overflow: hidden; user-select: none; }
-        .compare-img { display: block; max-width: 92vw; max-height: calc(100vh - 105px); width: auto; height: auto; pointer-events: none; }
-        .compare-img-back { position: relative; }
-        .compare-img-front-wrapper { position: absolute; inset: 0 auto 0 0; width: 50%; overflow: hidden; }
-        .compare-img-front { display: block; max-width: 92vw; max-height: calc(100vh - 105px); width: auto; height: auto; }
+        .compare-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; flex-shrink: 0; }
+        .compare-zoom-controls, .compare-mode-controls { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 7px; background: var(--toolbar); }
+        .compare-mode-controls button { padding: 5px 9px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--text-2); font-size: 11px; }
+        .compare-mode-controls button.active { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+        .compare-overlay-control { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 11px; }
+        .compare-overlay-control[hidden] { display: none; }
+        .compare-overlay-control input { width: 110px; }
+        .compare-hint { flex-shrink: 0; color: var(--text-2); font-size: 11px; text-align: center; }
+        .compare-image-container { position: relative; flex: 1; min-height: 0; width: min(92vw, 1400px); overflow: hidden; user-select: none; touch-action: none; isolation: isolate; border: 1px solid var(--line); background: var(--canvas); }
+        .compare-img { position: absolute; left: 0; top: 0; display: block; max-width: none; max-height: none; object-fit: contain; transform-origin: center; pointer-events: none; }
+        .compare-img-back-wrapper, .compare-img-front-wrapper { position: absolute; inset: 0 auto 0 0; width: 100%; overflow: hidden; }
+        .compare-img-front-wrapper { width: 50%; }
+        .compare-image-container[data-compare-mode="side-by-side"] .compare-img-back-wrapper { left: 50%; width: 50%; }
+        .compare-image-container[data-compare-mode="difference"] .compare-img-front-wrapper { mix-blend-mode: difference; }
+        .compare-image-container[data-compare-mode="side-by-side"]::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--line); pointer-events: none; }
         .compare-slider { position: absolute; top: 0; bottom: 0; left: 50%; z-index: 10; width: 2px; transform: translateX(-50%); background: var(--accent); cursor: ew-resize; }
         .compare-slider-handle { position: absolute; top: 50%; left: 50%; width: 30px; height: 30px; transform: translate(-50%,-50%); border: 2px solid #fff; border-radius: 50%; background: var(--accent); }
 
@@ -804,7 +813,7 @@
     </div>
 
     <div class="modal" id="compareModal">
-        <div class="viewer-toolbar"><button class="viewer-back" onclick="closeCompareModal()">← Library</button><div class="viewer-identity"><strong>Compare</strong><span>Drag the divider to inspect differences</span></div><span class="modal-close" onclick="closeCompareModal()">&times;</span></div>
+        <div class="viewer-toolbar"><button class="viewer-back" onclick="closeCompareModal()">← Library</button><div class="viewer-identity"><strong>Compare</strong><span>Linked zoom and pan · four comparison modes</span></div><span class="modal-close" onclick="closeCompareModal()">&times;</span></div>
         <div id="compareContainer"></div>
     </div>
 
