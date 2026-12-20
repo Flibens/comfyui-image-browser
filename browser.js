@@ -9,6 +9,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let currentSort = 'date_desc';
     let currentSearch = '';
     let currentFolder = 'default';
+    let outputBranch = '', outputTreePaths = [];
+    const expandedOutput = new Set(['']);
     let showFavoritesOnly = false;
     let availableFolders = [];
     let currentImages = [];
@@ -728,6 +730,7 @@ document.addEventListener('DOMContentLoaded', () => {
             sort: currentSort,
             search: currentSearch,
             folder: showFavoritesOnly ? 'all' : currentFolder,
+            branch: !showFavoritesOnly && currentFolder === 'default' ? outputBranch : '',
             favorites: showFavoritesOnly,
         });
 
@@ -744,6 +747,7 @@ document.addEventListener('DOMContentLoaded', () => {
             hasMore = data.has_more;
             if (reset) {
                 availableFolders = data.folders;
+                if (Array.isArray(data.tree)) outputTreePaths = data.tree;
                 updateFolderList();
             }
 
@@ -1475,7 +1479,50 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function updateFolderList() {
         folderList.innerHTML = '';
+        const children = new Map();
+        for (const path of outputTreePaths) {
+            const parent = path.substring(0, path.lastIndexOf('/'));
+            if (!children.has(parent)) children.set(parent, []);
+            children.get(parent).push(path);
+        }
+        function renderBranch(path, depth, rootFolder) {
+            const row = document.createElement('div');
+            const selected = !showFavoritesOnly && currentFolder === 'default' && outputBranch === path;
+            row.className = 'folder-item output-row' + (selected ? ' active' : '');
+            row.style.paddingLeft = (4 + Math.min(depth, 7)*10) + 'px';
+            const name = path ? path.split('/').pop() : rootFolder.name;
+            const list = children.get(path);
+            const open = expandedOutput.has(path);
+            const arrow = document.createElement('button');
+            arrow.type = 'button';
+            arrow.textContent = list ? (open ? '▾' : '▸') : '·';
+            arrow.disabled = !list;
+            arrow.setAttribute('aria-label', (open ? 'Collapse ' : 'Expand ') + name);
+            if (list) arrow.setAttribute('aria-expanded', String(open));
+            arrow.onclick = () => {
+                if (open) expandedOutput.delete(path);
+                else expandedOutput.add(path);
+                updateFolderList();
+            };
+            const label = document.createElement('button');
+            label.type = 'button';
+            label.className = 'folder-item-content';
+            label.textContent = name;
+            label.title = path || name;
+            label.onclick = () => {
+                if (isLoading) return;
+                outputBranch = path;
+                currentFolder = 'default';
+                showFavoritesOnly = false;
+                loadImages(true);
+            };
+            row.append(arrow, label);
+            if (!path) row.addEventListener('contextmenu', e => showFolderContextMenu(e,rootFolder));
+            folderList.appendChild(row);
+            if (open && list) for (const child of list) renderBranch(child, depth+1, rootFolder);
+        }
         availableFolders.forEach(folder => {
+            if (folder.id === 'default') return renderBranch('', 0, folder);
             const item = document.createElement('div');
             item.className = 'folder-item' + (folder.id === currentFolder ? ' active' : '');
 
@@ -1483,6 +1530,7 @@ document.addEventListener('DOMContentLoaded', () => {
             content.className = 'folder-item-content';
             content.textContent = folder.name;
             content.onclick = () => {
+                outputBranch = '';
                 currentFolder = folder.id;
                 showFavoritesOnly = false;
                 loadImages(true);
@@ -1499,10 +1547,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const activeFolder = availableFolders.find((folder) => folder.id === currentFolder);
         const label = showFavoritesOnly ? 'Favorites' : (activeFolder?.name || 'All Images');
         if (currentLocation) currentLocation.textContent = label;
-        if (currentPath) currentPath.textContent = showFavoritesOnly ? 'Smart Collection' : 'Studio Library';
+        if (currentPath) currentPath.textContent = showFavoritesOnly ? 'Smart Collection' : (outputBranch || 'Studio Library');
         favoritesFilterBtn?.classList.toggle('active', showFavoritesOnly);
         favoritesToolbarBtn?.classList.toggle('active', showFavoritesOnly);
-        allImagesBtn?.classList.toggle('active', !showFavoritesOnly && currentFolder === 'default');
+        allImagesBtn?.classList.toggle('active', !showFavoritesOnly && !outputBranch && currentFolder === 'default');
     }
 
     async function addNewFolder() {
@@ -1596,6 +1644,7 @@ document.addEventListener('DOMContentLoaded', () => {
     favoritesFilterBtn.addEventListener('click', toggleFavoritesFilter);
     favoritesToolbarBtn?.addEventListener('click', toggleFavoritesFilter);
     allImagesBtn?.addEventListener('click', () => {
+        outputBranch = '';
         currentFolder = 'default';
         showFavoritesOnly = false;
         updateWorkspaceLocation();

@@ -159,6 +159,13 @@
             box-shadow: none;
         }
         .folder-dropdown.active { display: block; }
+        #folderList .output-row::before { display:none }
+        #folderList .output-row { gap:3px }
+        #folderList .output-row button { display:block; background:none; color:inherit; border:0; padding:0; margin:0; height:auto; min-width:0; text-align:left; cursor:pointer }
+        #folderList .output-row button:first-child { flex:0 0 20px; text-align:center; font-size:15px }
+        #folderList .output-row button:disabled { cursor:default; opacity:.5 }
+        #folderList .output-row button:hover { color:var(--text) }
+        .sidebar-collapsed #folderList .output-row { display:none }
         .folder-list { max-height: none; margin: 0; overflow: visible; }
         .folder-item {
             min-height: 31px;

@@ -416,36 +416,49 @@ async def list_images(request):
         
         print(f"Scanning {len(scan_targets)} folder target(s).")
 
-        all_files = []
-        for folder_id, scan_path in scan_targets:
-            if not scan_path.exists(): 
-                print(f"Warning: Scan path {scan_path} does not exist.")
-                continue
-            for ext in ['*.png', '*.jpg', '*.jpeg', '*.webp', '*.gif', '*.mp4', '*.webm', '*.mov', '*.mp3', '*.wav', '*.ogg', '*.flac', '*.m4a']:
-                for p in scan_path.glob(ext):
-                    all_files.append({'folder_id': folder_id, 'path_obj': p})
-        
-        print(f"Found {len(all_files)} total files before filtering.")
-        
+        branch = request.query.get('branch', '').strip('/') if folder_filter == 'default' else ''
+        tree = set()
+        extensions = {
+            ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm",
+            ".mov", ".mp3", ".wav", ".ogg", ".flac", ".m4a",
+        }
         file_info = []
-        for item in all_files:
-            folder_id, path_obj = item['folder_id'], item['path_obj']
-            base_dir = folder_map.get(folder_id)
-            if not base_dir: continue
-            
-            relative_path = str(path_obj.resolve().relative_to(base_dir))
-            fav_key = f"{folder_id}:{relative_path}"
+        for folder_id, base_dir in scan_targets:
+            for directory, dirs, names in os.walk(base_dir, followlinks=False):
+                if folder_id != "default":
+                    dirs.clear()
+                for name in names:
+                    path = Path(directory) / name
+                    if path.suffix.lower() not in extensions:
+                        continue
+                    try:
+                        if path.is_symlink() or not path.is_file():
+                            continue
+                        relative = path.resolve().relative_to(base_dir)
+                        stat = path.stat()
+                    except (OSError, ValueError, RuntimeError):
+                        continue
 
-            if show_favorites and fav_key not in favorites: continue
-            if search and search not in path_obj.name.lower(): continue
-            
-            stat = path_obj.stat()
-            file_info.append({
-                'name': path_obj.name, 'path': relative_path, 'size': stat.st_size,
-                'modified': stat.st_mtime, 'is_favorite': fav_key in favorites,
-                'folder_id': folder_id
-            })
-        
+                    # Keep native paths for existing favorite keys and file operations.
+                    relative_path = str(relative)
+                    display_path = relative.as_posix()
+                    if folder_id == "default":
+                        if page == 0:
+                            tree.update(d.as_posix() for d in relative.parents if d.parts)
+                        if branch and not display_path.startswith(branch + "/"):
+                            continue
+                    fav_key = f"{folder_id}:{relative_path}"
+                    if show_favorites and fav_key not in favorites:
+                        continue
+                    if search and search not in display_path.lower():
+                        continue
+
+                    file_info.append({
+                        'name': name, 'path': relative_path, 'size': stat.st_size,
+                        'modified': stat.st_mtime, 'is_favorite': fav_key in favorites,
+                        'folder_id': folder_id
+                    })
+
         print(f"Returning {len(file_info)} files after filtering.")
 
         if sort == 'date_desc': file_info.sort(key=lambda x: x['modified'], reverse=True)
@@ -459,6 +472,7 @@ async def list_images(request):
         print("-------------------------------------------------")
         
         return web.json_response({
+            'tree': sorted(tree) if page == 0 and folder_filter in ('default','all') else None,
             'images': paginated_files,
             'total': len(file_info),
             'has_more': (start_index + per_page) < len(file_info),
