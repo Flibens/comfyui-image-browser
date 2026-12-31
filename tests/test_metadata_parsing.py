@@ -66,6 +66,15 @@ ib = load_image_browser_module()
 
 
 class MetadataParsingTests(unittest.TestCase):
+    def test_preview_any_prompt_branch(self):
+        graph = {
+            "30:3": {"class_type":"KSampler","inputs":{"positive":["30:6",0],"negative":["30:13",0]}},
+            "30:6": {"class_type":"CLIPTextEncode","inputs":{"text":["30:20",0]}},
+            "30:20": {"class_type":"PreviewAny","inputs":{"source":["30:21",0]}},
+            "30:21": {"class_type":"ComfySwitchNode","inputs":{"switch":False,"on_true":"unused","on_false":"dragon"}},
+        }
+        self.assertEqual(ib.parse_comfy_metadata({"prompt":graph})["prompt"], "dragon")
+
     def test_shared_collections_are_used_for_favorites_and_folders(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
