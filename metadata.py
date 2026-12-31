@@ -818,6 +818,11 @@ def _resolve_api_text_iterative(
         active.add(node_key)
 
         node_type_l = _node_type(ref_node).lower()
+        if node_type_l == 'previewany' and 'source' in bounded_inputs:
+            stack.append(('forward', node_key))
+            stack.append(('eval', bounded_inputs['source']))
+            continue
+
         if 'switch' in node_type_l:
             switch_value = _resolve_api_scalar(prompt_graph, bounded_inputs.get('switch'), active)
             if isinstance(switch_value, str):
